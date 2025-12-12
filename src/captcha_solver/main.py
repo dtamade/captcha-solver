@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from .config import settings
-from .database import create_db_and_tables
+from .database import create_db_and_tables, engine
+from .admin import setup_admin
 from .auth import (
     UserCreate,
     UserRead,
@@ -95,9 +96,12 @@ app.include_router(
 )
 
 
+# ===== 管理后台 (SQLAdmin) =====
+setup_admin(app, engine)
+
+
 # TODO: 后续阶段添加路由
 # - /api/v1/... (业务 API)
-# - /admin/... (管理后台)
 
 
 if __name__ == "__main__":
