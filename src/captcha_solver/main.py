@@ -17,7 +17,7 @@ from .auth import (
     auth_backend,
     fastapi_users,
 )
-from .api.router import api_router, legacy_router, user_router
+from .api.router import api_router, legacy_router, payment_router, user_router
 
 
 @asynccontextmanager
@@ -108,6 +108,9 @@ app.include_router(api_router, prefix="/api", tags=["api"])
 
 # 用户业务 API (api-key, stats, transactions)
 app.include_router(user_router, prefix="/user", tags=["user"])
+
+# 充值 API
+app.include_router(payment_router, prefix="/payment", tags=["payment"])
 
 # 2captcha 兼容 API (in.php, res.php)
 app.include_router(legacy_router, tags=["legacy"])
