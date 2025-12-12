@@ -17,6 +17,7 @@ from .auth import (
     auth_backend,
     fastapi_users,
 )
+from .api.router import api_router, legacy_router, user_router
 
 
 @asynccontextmanager
@@ -100,8 +101,16 @@ app.include_router(
 setup_admin(app, engine)
 
 
-# TODO: 后续阶段添加路由
-# - /api/v1/... (业务 API)
+# ===== 业务 API =====
+
+# 主 API (createTask, getTaskResult, getBalance, reportIncorrect)
+app.include_router(api_router, prefix="/api", tags=["api"])
+
+# 用户业务 API (api-key, stats, transactions)
+app.include_router(user_router, prefix="/user", tags=["user"])
+
+# 2captcha 兼容 API (in.php, res.php)
+app.include_router(legacy_router, tags=["legacy"])
 
 
 if __name__ == "__main__":
