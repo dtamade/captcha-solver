@@ -9,7 +9,10 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from captcha_solver.config import settings
-from captcha_solver.database import Base
+from captcha_solver.database import Base, import_models
+
+# 导入所有模型以便 autogenerate 能够检测到
+import_models()
 
 # Alembic 配置对象
 config = context.config

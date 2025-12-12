@@ -43,3 +43,10 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
             yield session
         finally:
             await session.close()
+
+
+# 导入所有模型以便 Alembic 能够检测到
+def import_models() -> None:
+    """Import all models for Alembic autogenerate."""
+    from .auth.users import User  # noqa: F401
+    from .domain.models import Task, Transaction, Payment  # noqa: F401
