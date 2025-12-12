@@ -1,0 +1,90 @@
+version: "3.8"
+
+services:
+  # 后端 API 服务
+  api:
+    build:
+      context: .
+      target: backend-base
+    ports:
+      - "8000:8000"
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - DEBUG=${DEBUG:-false}
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./data/captcha_solver.db}
+      - REDIS_URL=redis://redis:6379
+      - BROWSER_POOL_SIZE=${BROWSER_POOL_SIZE:-3}
+      - BROWSER_HEADLESS=${BROWSER_HEADLESS:-true}
+      - SAM2_ENABLED=${SAM2_ENABLED:-false}
+      - SAM2_API_URL=${SAM2_API_URL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - CLAUDE_API_KEY=${CLAUDE_API_KEY:-}
+      - STRIPE_API_KEY=${STRIPE_API_KEY:-}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Worker 服务 (任务队列)
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - DEBUG=${DEBUG:-false}
+      - DATABASE_URL=${DATABASE_URL:-sqlite+aiosqlite:///./data/captcha_solver.db}
+      - REDIS_URL=redis://redis:6379
+      - BROWSER_POOL_SIZE=${BROWSER_POOL_SIZE:-3}
+      - BROWSER_HEADLESS=${BROWSER_HEADLESS:-true}
+      - SAM2_ENABLED=${SAM2_ENABLED:-false}
+      - SAM2_API_URL=${SAM2_API_URL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - CLAUDE_API_KEY=${CLAUDE_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - redis
+      - api
+    restart: unless-stopped
+    deploy:
+      replicas: 2  # 可调整 worker 数量
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Nginx (可选 - 生产环境反向代理)
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - api
+    restart: unless-stopped
+    profiles:
+      - production
+
+volumes:
+  redis_data:
