@@ -40,6 +40,9 @@ dependencies = [
     "aiosmtplib>=3.0",
     "jinja2>=3.1",
     
+    # 图像处理
+    "pillow>=10.0",
+    
     # 支付 (可选)
     "stripe>=8.0",
 ]
