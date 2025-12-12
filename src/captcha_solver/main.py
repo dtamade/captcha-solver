@@ -9,6 +9,13 @@ from loguru import logger
 
 from .config import settings
 from .database import create_db_and_tables
+from .auth import (
+    UserCreate,
+    UserRead,
+    UserUpdate,
+    auth_backend,
+    fastapi_users,
+)
 
 
 @asynccontextmanager
@@ -50,10 +57,47 @@ async def health_check() -> dict:
     return {"status": "ok", "version": "2.0.0"}
 
 
+# ===== 认证路由 (FastAPI-Users 提供) =====
+
+# JWT 登录/登出
+app.include_router(
+    fastapi_users.get_auth_router(auth_backend),
+    prefix="/auth/jwt",
+    tags=["auth"],
+)
+
+# 注册
+app.include_router(
+    fastapi_users.get_register_router(UserRead, UserCreate),
+    prefix="/auth",
+    tags=["auth"],
+)
+
+# 密码重置
+app.include_router(
+    fastapi_users.get_reset_password_router(),
+    prefix="/auth",
+    tags=["auth"],
+)
+
+# 邮箱验证
+app.include_router(
+    fastapi_users.get_verify_router(UserRead),
+    prefix="/auth",
+    tags=["auth"],
+)
+
+# 用户信息 (/users/me)
+app.include_router(
+    fastapi_users.get_users_router(UserRead, UserUpdate),
+    prefix="/users",
+    tags=["users"],
+)
+
+
 # TODO: 后续阶段添加路由
 # - /api/v1/... (业务 API)
 # - /admin/... (管理后台)
-# - /auth/... (用户认证)
 
 
 if __name__ == "__main__":
