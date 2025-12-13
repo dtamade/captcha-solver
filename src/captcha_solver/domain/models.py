@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Boolean,
+    Text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -84,7 +85,7 @@ class Task(Base):
     status: Mapped[TaskStatus] = mapped_column(
         Enum(TaskStatus), default=TaskStatus.PENDING
     )
-    token: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    token: Mapped[str | None] = mapped_column(Text, nullable=True)  # reCAPTCHA tokens can be very long
     cost: Mapped[float] = mapped_column(Float, default=0.0)
 
     # 错误信息
