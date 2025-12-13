@@ -47,7 +47,7 @@ class UserAdmin(ModelView, model=User):
     column_sortable_list = [User.email, User.balance, User.created_at]
 
     # 可筛选字段
-    column_filters = [User.is_active, User.is_superuser, User.is_verified]
+    column_filters = ["is_active", "is_superuser", "is_verified"]
 
     # 权限控制
     can_create = True

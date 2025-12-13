@@ -41,8 +41,8 @@ app = FastAPI(
     description="reCAPTCHA v2 自动识别服务",
     version="2.0.0",
     lifespan=lifespan,
-    docs_url="/docs" if settings.debug else None,
-    redoc_url="/redoc" if settings.debug else None,
+    docs_url="/docs",
+    redoc_url="/redoc",
 )
 
 # CORS 配置
