@@ -80,10 +80,10 @@ def _normalize_digits(text: str) -> str:
     return joined
 
 
-async def transcribe_whisper_local(audio_bytes: bytes, language: str = "en", model_size: str = "small") -> str:
-    """Transcribe mp3/ogg bytes locally and return a digit string suitable for reCAPTCHA.
+async def transcribe_whisper_local(audio_bytes: bytes, language: str = "en", model_size: str = "base") -> str:
+    """Transcribe mp3/ogg bytes locally using Whisper.
 
-    This function writes bytes to a temp file and runs whisper in a worker thread.
+    Returns the raw transcribed text (reCAPTCHA audio is now phrases, not digits).
     """
     _ensure_model(model_size=model_size)
 
@@ -94,26 +94,32 @@ async def transcribe_whisper_local(audio_bytes: bytes, language: str = "en", mod
 
     try:
         if _WHISPER_IMPL == "faster":
-            from faster_whisper.transcribe import Segment  # type: ignore
-
             def _run() -> str:
                 assert _WHISPER_MODEL is not None
-                segments, _info = _WHISPER_MODEL.transcribe(str(tmp_path), language=language)
-                text = " ".join(s.text for s in segments if isinstance(s, Segment))
-                return text
+                segments, _info = _WHISPER_MODEL.transcribe(
+                    str(tmp_path), 
+                    language=language,
+                    beam_size=5,
+                    vad_filter=True,  # 过滤静音部分
+                )
+                text = " ".join(s.text for s in segments)
+                return text.strip()
 
             raw = await asyncio.to_thread(_run)
         else:
             def _run() -> str:
-                import whisper  # type: ignore
-
                 assert _WHISPER_MODEL is not None
-                result = _WHISPER_MODEL.transcribe(str(tmp_path), language=language)
-                return result.get("text", "")
+                result = _WHISPER_MODEL.transcribe(
+                    str(tmp_path), 
+                    language=language,
+                    fp16=False,  # CPU 兼容
+                )
+                return result.get("text", "").strip()
 
             raw = await asyncio.to_thread(_run)
 
-        return _normalize_digits(raw)
+        logger.info(f"[Whisper] Raw transcription: '{raw}'")
+        return raw
     finally:
         try:
             tmp_path.unlink(missing_ok=True)
