@@ -63,25 +63,19 @@ async def solve_captcha_task(
                 else:
                     raise ValueError(f"Unsupported task type: {task.type}")
                 
-                # 根据模式选择求解方式
-                if task.website_domain:
-                    # Sitekey 模式：solver 会自动导航并注入 HTML
-                    logger.info(f"Using sitekey mode: domain={task.website_domain}, enterprise={task.is_enterprise}")
-                    solve_result = await solver.solve(
-                        page=page,
-                        website_key=task.website_key,
-                        website_domain=task.website_domain,
-                        is_enterprise=task.is_enterprise,
-                    )
-                else:
-                    # URL 模式：访问实际网站
-                    logger.info(f"Using URL mode: {task.website_url}")
-                    await page.goto(task.website_url, wait_until="networkidle", timeout=60000)
-                    solve_result = await solver.solve(
-                        page=page,
-                        website_url=task.website_url,
-                        website_key=task.website_key,
-                    )
+                # 始终使用 Sitekey 模式（2captcha 标准："We do not open the page"）
+                # 从 websiteURL 提取 origin 作为 domain
+                from urllib.parse import urlparse
+                parsed = urlparse(task.website_url)
+                domain = f"{parsed.scheme}://{parsed.netloc}"
+                
+                logger.info(f"Using sitekey mode: domain={domain}, key={task.website_key[:20]}..., enterprise={task.is_enterprise}")
+                solve_result = await solver.solve(
+                    page=page,
+                    website_key=task.website_key,
+                    website_domain=domain,
+                    is_enterprise=task.is_enterprise,
+                )
                 
                 if solve_result.success and solve_result.token:
                     # 成功

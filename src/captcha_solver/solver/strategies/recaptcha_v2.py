@@ -67,7 +67,7 @@ class RecaptchaV2Solver(CaptchaSolver):
 
     @property
     def max_retries(self) -> int:
-        return 3
+        return 5  # Increased for rate limit scenarios
 
     async def detect(self, page: Page) -> bool:
         """检测页面是否包含 reCAPTCHA v2"""
