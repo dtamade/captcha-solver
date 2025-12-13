@@ -1,7 +1,7 @@
 """任务服务 - 业务逻辑层"""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, UTC
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,7 +95,7 @@ class TaskService:
         task.status = TaskStatus.READY
         task.token = token
         task.cost = settings.price_per_task
-        task.completed_at = datetime.utcnow()
+        task.completed_at = datetime.now(UTC)
         
         # 扣除余额
         user = await self.session.get(User, task.user_id)
@@ -125,7 +125,7 @@ class TaskService:
         task.status = TaskStatus.FAILED
         task.error_code = error_code
         task.error_desc = error_desc
-        task.completed_at = datetime.utcnow()
+        task.completed_at = datetime.now(UTC)
         
         await self.session.commit()
 

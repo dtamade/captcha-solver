@@ -13,8 +13,8 @@ from captcha_solver.database import Base, get_async_session
 from captcha_solver.config import settings
 
 
-# 测试数据库 URL
-TEST_DATABASE_URL = "sqlite+aiosqlite:///./data/test.db"
+# 测试数据库 URL - 使用内存数据库确保每次测试隔离
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 
 @pytest.fixture(scope="session")
@@ -25,9 +25,9 @@ def event_loop():
     loop.close()
 
 
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture
 async def test_engine():
-    """创建测试数据库引擎"""
+    """创建测试数据库引擎 - 每个测试函数重新创建"""
     engine = create_async_engine(
         TEST_DATABASE_URL,
         echo=False,
@@ -38,9 +38,6 @@ async def test_engine():
         await conn.run_sync(Base.metadata.create_all)
     
     yield engine
-    
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
     
     await engine.dispose()
 

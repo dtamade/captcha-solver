@@ -1,6 +1,6 @@
 """任务队列任务定义"""
 
-from datetime import datetime
+from datetime import datetime, UTC
 from typing import Any
 
 from arq import ArqRedis
@@ -37,7 +37,7 @@ async def solve_captcha_task(
         
         # 更新状态为处理中
         task.status = TaskStatus.PROCESSING
-        task.started_at = datetime.utcnow()
+        task.started_at = datetime.now(UTC)
         await session.commit()
         
         try:
@@ -60,7 +60,7 @@ async def solve_captcha_task(
             task.status = TaskStatus.READY
             task.token = token
             task.cost = settings.price_per_task
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(UTC)
             
             # 扣除用户余额
             from ..auth.users import User
@@ -92,7 +92,7 @@ async def solve_captcha_task(
             task.status = TaskStatus.FAILED
             task.error_code = "CAPTCHA_UNSOLVABLE"
             task.error_desc = str(e)
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(UTC)
             await session.commit()
             
             return {"status": "failed", "error": str(e)}

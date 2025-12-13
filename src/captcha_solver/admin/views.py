@@ -57,10 +57,10 @@ class UserAdmin(ModelView, model=User):
 
     # 表单中排除的字段
     form_excluded_columns = [
-        User.hashed_password,
-        User.tasks,
-        User.transactions,
-        User.payments,
+        "hashed_password",
+        "tasks",
+        "transactions",
+        "payments",
     ]
 
 

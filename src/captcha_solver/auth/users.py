@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING
 
 from fastapi import Depends, Request
@@ -44,7 +44,7 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
         Integer, ForeignKey("user.id"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, default=datetime.utcnow
+        DateTime, default=lambda: datetime.now(UTC)
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -96,7 +96,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         response: None = None,
     ) -> None:
         """登录成功后回调 - 更新最后登录时间"""
-        await self.user_db.update(user, {"last_login_at": datetime.utcnow()})
+        await self.user_db.update(user, {"last_login_at": datetime.now(UTC)})
 
 
 async def get_user_db(
