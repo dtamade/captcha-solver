@@ -3,7 +3,7 @@
 # ============================================
 
 # 多阶段构建 - 后端服务
-FROM python:3.11-slim as backend-base
+FROM python:3.11-slim AS backend-base
 
 # 系统依赖 (Playwright + PocketSphinx)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -35,7 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # 复制项目文件
-COPY pyproject.toml ./
+COPY pyproject.toml README.md ./
 COPY src/ ./src/
 COPY migrations/ ./migrations/
 COPY alembic.ini ./
@@ -62,6 +62,6 @@ CMD ["uvicorn", "captcha_solver.main:app", "--host", "0.0.0.0", "--port", "8000"
 
 
 # Worker 镜像
-FROM backend-base as worker
+FROM backend-base AS worker
 
 CMD ["python", "-m", "arq", "captcha_solver.queue.worker.WorkerSettings"]
