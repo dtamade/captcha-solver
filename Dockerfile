@@ -9,9 +9,10 @@ FROM python:3.11-slim AS backend-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
-    # PocketSphinx 依赖
+    # PocketSphinx + pydub 依赖
     libpulse-dev \
     swig \
+    ffmpeg \
     # Playwright 依赖
     libnss3 \
     libnspr4 \
