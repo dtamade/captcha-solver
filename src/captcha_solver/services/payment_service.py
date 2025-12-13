@@ -1,7 +1,7 @@
 """支付服务 - Stripe 集成"""
 
 import uuid
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta, timezone
 
 from loguru import logger
 from sqlalchemy import select
@@ -58,7 +58,7 @@ class PaymentService:
             bonus_amount=bonus,
             payment_method=payment_method,
             status=PaymentStatus.PENDING,
-            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            expires_at=(datetime.now(timezone.utc) + timedelta(hours=1)).replace(tzinfo=None),
         )
         
         # 创建 Stripe Checkout Session
@@ -121,7 +121,7 @@ class PaymentService:
         
         # 更新支付状态
         payment.status = PaymentStatus.COMPLETED
-        payment.completed_at = datetime.now(UTC)
+        payment.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
         
         # 增加用户余额
         user = await self.session.get(User, payment.user_id)
@@ -145,7 +145,7 @@ class PaymentService:
     async def fail_payment(self, payment: Payment, reason: str = "") -> None:
         """标记支付失败"""
         payment.status = PaymentStatus.FAILED
-        payment.completed_at = datetime.now(UTC)
+        payment.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
         await self.session.commit()
         logger.info(f"Payment {payment.id} failed: {reason}")
 
