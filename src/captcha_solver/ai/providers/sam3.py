@@ -664,6 +664,7 @@ class SAM3Provider(AIProvider):
         """分析 mask 确定目标所在的格子"""
         mask_arr = result.get_mask_array()
         if mask_arr is None:
+            logger.warning("SAM3: mask_arr is None")
             return []
         
         # 获取原图尺寸
@@ -678,6 +679,10 @@ class SAM3Provider(AIProvider):
         mask_h, mask_w = mask_arr.shape
         scale_x = mask_w / width
         scale_y = mask_h / height
+        
+        # Debug info
+        logger.debug(f"SAM3 mask analysis: img={width}x{height}, mask={mask_w}x{mask_h}, grid={rows}x{cols}")
+        logger.debug(f"SAM3 mask: non-zero pixels = {np.sum(mask_arr > 0)}, total = {mask_arr.size}")
         
         target_cells = []
         
@@ -696,13 +701,15 @@ class SAM3Provider(AIProvider):
                 
                 # 检查格子是否包含目标
                 cell_mask = mask_arr[y1:y2, x1:x2]
-                if np.any(cell_mask > 0):
+                if cell_mask.size > 0 and np.any(cell_mask > 0):
                     # 计算覆盖率
                     coverage = np.sum(cell_mask > 0) / cell_mask.size
+                    logger.debug(f"  Cell ({row},{col}): coverage={coverage:.3f}")
                     # 如果覆盖率超过阈值，认为包含目标
                     if coverage > 0.05:  # 5% 阈值
                         target_cells.append((row, col))
         
+        logger.debug(f"SAM3 target cells: {target_cells}")
         return target_cells
     
     async def close(self):

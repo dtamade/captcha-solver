@@ -145,8 +145,10 @@ class TaskResponse(BaseModel):
 
     id: str
     type: TaskType
-    website_url: str
+    website_url: str | None
     website_key: str
+    website_domain: str | None = None
+    is_enterprise: bool = False
     status: TaskStatus
     cost: float
     error_code: str | None

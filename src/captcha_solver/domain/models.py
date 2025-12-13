@@ -74,8 +74,10 @@ class Task(Base):
 
     # 任务参数
     type: Mapped[TaskType] = mapped_column(Enum(TaskType))
-    website_url: Mapped[str] = mapped_column(String(500))
+    website_url: Mapped[str | None] = mapped_column(String(500), nullable=True)  # URL 模式
     website_key: Mapped[str] = mapped_column(String(100))
+    website_domain: Mapped[str | None] = mapped_column(String(500), nullable=True)  # Sitekey 模式
+    is_enterprise: Mapped[bool] = mapped_column(Boolean, default=False)  # 是否 Enterprise 版
     is_invisible: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # 任务状态

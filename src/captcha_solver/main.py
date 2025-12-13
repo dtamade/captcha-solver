@@ -18,6 +18,7 @@ from .auth import (
     fastapi_users,
 )
 from .api.router import api_router, legacy_router, payment_router, user_router
+from .api.deps import close_arq_redis
 
 
 @asynccontextmanager
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     
     # 关闭时
     logger.info("Shutting down captcha-solver service...")
+    await close_arq_redis()
 
 
 app = FastAPI(

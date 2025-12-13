@@ -33,6 +33,9 @@ def get_redis_settings() -> RedisSettings:
         host=host,
         port=port,
         database=database,
+        conn_timeout=30,
+        conn_retries=5,
+        conn_retry_delay=1,
     )
 
 
@@ -46,10 +49,8 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     
-    # Redis 设置 (延迟获取)
-    @staticmethod
-    def redis_settings() -> RedisSettings:
-        return get_redis_settings()
+    # Redis 设置
+    redis_settings = get_redis_settings()
     
     # Worker 配置
     max_jobs = 10  # 最大并发任务数

@@ -2,6 +2,8 @@
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
+from arq import ArqRedis
+from loguru import logger
 
 from ...database import get_async_session
 from ...domain.errors import BusinessError, Errors
@@ -14,7 +16,7 @@ from ...domain.schemas import (
     ReportIncorrectRequest,
     ReportIncorrectResponse,
 )
-from ..deps import get_user_by_api_key
+from ..deps import get_user_by_api_key, get_arq_redis
 from ...services.task_service import TaskService
 
 router = APIRouter()
@@ -24,6 +26,7 @@ router = APIRouter()
 async def create_task(
     request: CreateTaskRequest,
     session: AsyncSession = Depends(get_async_session),
+    redis: ArqRedis = Depends(get_arq_redis),
 ) -> CreateTaskResponse:
     """创建验证码识别任务"""
     try:
@@ -34,7 +37,9 @@ async def create_task(
         service = TaskService(session)
         task = await service.create_task(user, request.task)
         
-        # TODO: 将任务加入队列处理
+        # 将任务加入队列
+        await redis.enqueue_job("solve_captcha_task", task.id)
+        logger.info(f"Task {task.id} enqueued")
         
         return CreateTaskResponse(
             errorId=0,

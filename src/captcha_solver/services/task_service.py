@@ -58,12 +58,17 @@ class TaskService:
             raise ZeroBalanceError()
         
         # 创建任务
+        # 支持两种模式：
+        # 1. URL 模式：传入 websiteURL
+        # 2. Sitekey 模式：传入 websiteDomain + isEnterprise
         task = Task(
             id=str(uuid.uuid4()),
             user_id=user.id,
             type=task_type,
-            website_url=task_data.get("websiteURL", ""),
+            website_url=task_data.get("websiteURL"),  # URL 模式
             website_key=task_data.get("websiteKey", ""),
+            website_domain=task_data.get("websiteDomain"),  # Sitekey 模式
+            is_enterprise=task_data.get("isEnterprise", False),
             is_invisible="Invisible" in task_type_str,
             status=TaskStatus.PENDING,
         )

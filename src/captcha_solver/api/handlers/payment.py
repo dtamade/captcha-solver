@@ -136,3 +136,44 @@ async def stripe_webhook(
         raise HTTPException(status_code=400, detail="Webhook processing failed")
     
     return {"status": "ok"}
+
+
+@router.post("/test-deposit")
+async def test_deposit(
+    amount: float = 10.0,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """
+    测试用充值端点 (仅开发模式)
+    
+    直接给用户增加余额，不经过支付流程。
+    """
+    from ...config import settings
+    from ...domain.models import Transaction, TransactionType
+    
+    if not settings.debug:
+        raise HTTPException(status_code=403, detail="Test deposit only available in debug mode")
+    
+    if amount <= 0 or amount > 1000:
+        raise HTTPException(status_code=400, detail="Amount must be between 0 and 1000")
+    
+    # 直接增加余额
+    user.balance += amount
+    
+    # 记录交易
+    transaction = Transaction(
+        user_id=user.id,
+        type=TransactionType.DEPOSIT,
+        amount=amount,
+        balance_after=user.balance,
+        description=f"Test deposit ${amount:.2f}",
+    )
+    session.add(transaction)
+    await session.commit()
+    
+    return {
+        "status": "ok",
+        "amount": amount,
+        "new_balance": user.balance,
+    }

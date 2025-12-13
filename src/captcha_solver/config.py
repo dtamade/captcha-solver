@@ -26,9 +26,17 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379"
 
     # 浏览器配置
-    browser_pool_size: int = 3
+    browser_pool_size: int = 10  # 与 worker max_jobs 保持一致
     browser_headless: bool = True
-    browser_proxy: str | None = None
+    browser_proxy: str | None = None  # 单个代理（兼容旧配置）
+    browser_proxies: str | None = None  # 代理列表，用逗号分隔，如: http://p1:8080,http://p2:8080
+    
+    @property
+    def proxy_list(self) -> list[str] | None:
+        """获取代理列表"""
+        if self.browser_proxies:
+            return [p.strip() for p in self.browser_proxies.split(",") if p.strip()]
+        return None
 
     # AI 配置
     sam3_enabled: bool = True  # SAM3 默认启用（使用 Meta 在线 API）

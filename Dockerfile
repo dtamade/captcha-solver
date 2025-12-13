@@ -1,14 +1,18 @@
+# ============================================
+# Captcha Solver Docker 构建
+# ============================================
+
 # 多阶段构建 - 后端服务
 FROM python:3.11-slim as backend-base
 
-# 系统依赖
+# 系统依赖 (Playwright + PocketSphinx)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# 安装 Playwright 依赖
-RUN apt-get update && apt-get install -y --no-install-recommends \
+    # PocketSphinx 依赖
+    libpulse-dev \
+    swig \
+    # Playwright 依赖
     libnss3 \
     libnspr4 \
     libatk1.0-0 \
@@ -30,20 +34,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# 复制项目配置
+# 复制项目文件
 COPY pyproject.toml ./
-
-# 安装 Python 依赖
-RUN pip install --no-cache-dir -e .
-
-# 安装 Playwright 浏览器
-RUN playwright install chromium
-
-# 复制应用代码
 COPY src/ ./src/
 COPY migrations/ ./migrations/
 COPY alembic.ini ./
 COPY templates/ ./templates/
+
+# 安装 Python 依赖
+RUN pip install --no-cache-dir .
+
+# 安装 Playwright 浏览器
+RUN playwright install chromium
 
 # 创建数据目录
 RUN mkdir -p /app/data
