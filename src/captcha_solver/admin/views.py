@@ -46,9 +46,6 @@ class UserAdmin(ModelView, model=User):
     # 可排序字段
     column_sortable_list = [User.email, User.balance, User.created_at]
 
-    # 可筛选字段
-    column_filters = ["is_active", "is_superuser", "is_verified"]
-
     # 权限控制
     can_create = True
     can_edit = True
@@ -107,9 +104,6 @@ class TaskAdmin(ModelView, model=Task):
     # 可排序字段
     column_sortable_list = [Task.created_at, Task.status, Task.cost]
 
-    # 可筛选字段
-    column_filters = [Task.type, Task.status]
-
     # 权限控制 - 只读
     can_create = False
     can_edit = False
@@ -151,9 +145,6 @@ class TransactionAdmin(ModelView, model=Transaction):
 
     # 可排序字段
     column_sortable_list = [Transaction.created_at, Transaction.amount]
-
-    # 可筛选字段
-    column_filters = [Transaction.type]
 
     # 权限控制 - 只读
     can_create = False
@@ -200,9 +191,6 @@ class PaymentAdmin(ModelView, model=Payment):
 
     # 可排序字段
     column_sortable_list = [Payment.created_at, Payment.amount, Payment.status]
-
-    # 可筛选字段
-    column_filters = [Payment.status, Payment.payment_method]
 
     # 权限控制 - 可编辑状态
     can_create = False
