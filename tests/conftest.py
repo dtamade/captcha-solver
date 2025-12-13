@@ -1,6 +1,8 @@
 """Pytest 配置与 Fixtures"""
 
 import asyncio
+import uuid
+from datetime import datetime, UTC
 from typing import AsyncGenerator
 
 import pytest
@@ -11,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 from captcha_solver.main import app
 from captcha_solver.database import Base, get_async_session
 from captcha_solver.config import settings
+from captcha_solver.auth import current_active_user
 
 
 # 测试数据库 URL - 使用内存数据库确保每次测试隔离
@@ -93,3 +96,135 @@ async def test_user(test_session):
     await test_session.refresh(user)
     
     return user
+
+
+@pytest_asyncio.fixture
+async def authenticated_client(test_session, test_user) -> AsyncGenerator[AsyncClient, None]:
+    """创建带认证的测试客户端 - 绕过JWT直接注入用户"""
+    
+    async def override_get_session():
+        yield test_session
+    
+    async def override_current_user():
+        return test_user
+    
+    app.dependency_overrides[get_async_session] = override_get_session
+    app.dependency_overrides[current_active_user] = override_current_user
+    
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as ac:
+        yield ac
+    
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def test_task(test_session, test_user):
+    """创建测试任务"""
+    from captcha_solver.domain.models import Task, TaskType, TaskStatus
+    
+    task = Task(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        type=TaskType.RECAPTCHA_V2,
+        website_url="https://example.com",
+        website_key="6Le-test-key",
+        status=TaskStatus.PENDING,
+    )
+    
+    test_session.add(task)
+    await test_session.commit()
+    await test_session.refresh(task)
+    
+    return task
+
+
+@pytest_asyncio.fixture
+async def completed_task(test_session, test_user):
+    """创建已完成的测试任务"""
+    from captcha_solver.domain.models import Task, TaskType, TaskStatus
+    
+    task = Task(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        type=TaskType.RECAPTCHA_V2,
+        website_url="https://example.com",
+        website_key="6Le-test-key",
+        status=TaskStatus.READY,
+        token="mock-recaptcha-token-12345",
+        cost=0.00299,
+        completed_at=datetime.now(UTC),
+    )
+    
+    test_session.add(task)
+    await test_session.commit()
+    await test_session.refresh(task)
+    
+    return task
+
+
+@pytest_asyncio.fixture
+async def failed_task(test_session, test_user):
+    """创建失败的测试任务"""
+    from captcha_solver.domain.models import Task, TaskType, TaskStatus
+    
+    task = Task(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        type=TaskType.RECAPTCHA_V2,
+        website_url="https://example.com",
+        website_key="6Le-test-key",
+        status=TaskStatus.FAILED,
+        error_code="CAPTCHA_UNSOLVABLE",
+        error_desc="Failed to solve captcha",
+        completed_at=datetime.now(UTC),
+    )
+    
+    test_session.add(task)
+    await test_session.commit()
+    await test_session.refresh(task)
+    
+    return task
+
+
+@pytest_asyncio.fixture
+async def test_transaction(test_session, test_user):
+    """创建测试交易记录"""
+    from captcha_solver.domain.models import Transaction, TransactionType
+    
+    transaction = Transaction(
+        user_id=test_user.id,
+        type=TransactionType.DEPOSIT,
+        amount=50.0,
+        balance_after=150.0,
+        description="Test deposit",
+    )
+    
+    test_session.add(transaction)
+    await test_session.commit()
+    await test_session.refresh(transaction)
+    
+    return transaction
+
+
+@pytest_asyncio.fixture
+async def test_payment(test_session, test_user):
+    """创建测试支付记录"""
+    from captcha_solver.domain.models import Payment, PaymentStatus
+    
+    payment = Payment(
+        id=str(uuid.uuid4()),
+        user_id=test_user.id,
+        amount=50.0,
+        bonus_amount=2.5,
+        payment_method="stripe",
+        status=PaymentStatus.PENDING,
+    )
+    
+    test_session.add(payment)
+    await test_session.commit()
+    await test_session.refresh(payment)
+    
+    return payment

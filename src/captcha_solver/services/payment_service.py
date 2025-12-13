@@ -155,7 +155,11 @@ class PaymentService:
         signature: str,
     ) -> bool:
         """处理 Stripe Webhook"""
-        stripe = self._get_stripe()
+        try:
+            stripe = self._get_stripe()
+        except ValueError as e:
+            logger.error(f"Stripe not configured: {e}")
+            return False
         
         try:
             event = stripe.Webhook.construct_event(
