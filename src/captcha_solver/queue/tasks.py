@@ -1,6 +1,6 @@
 """任务队列任务定义"""
 
-from datetime import datetime, UTC
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from arq import ArqRedis
@@ -44,7 +44,7 @@ async def solve_captcha_task(
         
         # 更新状态为处理中
         task.status = TaskStatus.PROCESSING
-        task.started_at = datetime.now(UTC)
+        task.started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         await session.commit()
         
         try:
@@ -88,7 +88,7 @@ async def solve_captcha_task(
                     task.status = TaskStatus.READY
                     task.token = solve_result.token
                     task.cost = settings.price_per_task
-                    task.completed_at = datetime.now(UTC)
+                    task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
                     
                     # 扣除用户余额
                     user = await session.get(User, task.user_id)
@@ -112,7 +112,7 @@ async def solve_captcha_task(
                     task.status = TaskStatus.FAILED
                     task.error_code = solve_result.error_code or "CAPTCHA_UNSOLVABLE"
                     task.error_desc = solve_result.error_desc or "Failed to solve captcha"
-                    task.completed_at = datetime.now(UTC)
+                    task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
                     await session.commit()
                     
                     logger.warning(f"Task {task_id} failed: {task.error_code}")
@@ -125,7 +125,7 @@ async def solve_captcha_task(
             task.status = TaskStatus.FAILED
             task.error_code = "CAPTCHA_UNSOLVABLE"
             task.error_desc = str(e)
-            task.completed_at = datetime.now(UTC)
+            task.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
             await session.commit()
             
             return {"status": "failed", "error": str(e)}
