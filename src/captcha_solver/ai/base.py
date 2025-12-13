@@ -8,6 +8,7 @@ from enum import Enum
 class AIProviderType(str, Enum):
     """AI 提供者类型"""
     SAM2 = "sam2"
+    SAM3 = "sam3"  # Meta SAM3 API
     OPENAI = "openai"
     CLAUDE = "claude"
 
@@ -67,14 +68,13 @@ class AIProvider(ABC):
         """
         pass
 
-    @abstractmethod
     async def segment_image(
         self,
         image_data: bytes,
         target_description: str,
     ) -> bytes | None:
         """
-        图像分割 (返回 mask)
+        图像分割 (返回 mask) - 可选实现
         
         Args:
             image_data: 图片二进制数据
@@ -83,4 +83,4 @@ class AIProvider(ABC):
         Returns:
             mask 图片数据，或 None 如果失败
         """
-        pass
+        return None  # 默认不支持

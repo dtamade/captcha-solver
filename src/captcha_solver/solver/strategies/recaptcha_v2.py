@@ -6,6 +6,7 @@ from loguru import logger
 from playwright.async_api import Page, TimeoutError as PlaywrightTimeout
 
 from ...ai import get_ai_manager
+from ...ai.base import AIProviderType
 from ..base import CaptchaSolver, CaptchaType, SolveResult
 
 
@@ -34,8 +35,10 @@ class RecaptchaV2Solver(CaptchaSolver):
         page: Page,
         website_url: str,
         website_key: str,
+        preferred_ai_provider: AIProviderType | None = None,
     ) -> SolveResult:
         """求解 reCAPTCHA v2"""
+        self._preferred_ai_provider = preferred_ai_provider
         retry_count = 0
         
         while retry_count < self.max_retries:
@@ -199,6 +202,7 @@ class RecaptchaV2Solver(CaptchaSolver):
                     image_data=image_data,
                     target_description=target,
                     grid_size=grid_size,
+                    preferred_provider=getattr(self, '_preferred_ai_provider', None),
                 )
                 
                 if not analysis.success:
@@ -242,12 +246,47 @@ class RecaptchaV2Solver(CaptchaSolver):
             )
 
     def _extract_target(self, prompt: str) -> str:
-        """从提示文本提取目标描述"""
-        # 示例: "Select all images with traffic lights"
+        """从提示文本提取目标描述 (支持中英文)"""
         prompt_lower = prompt.lower()
         
-        # 常见目标关键词
-        targets = [
+        # 中文目标映射 -> 英文
+        chinese_targets = {
+            "红绿灯": "traffic light",
+            "交通灯": "traffic light",
+            "人行横道": "crosswalk",
+            "斜坡道": "crosswalk",
+            "自行车": "bicycle",
+            "单车": "bicycle",
+            "公共汽车": "bus",
+            "公车": "bus",
+            "巴士": "bus",
+            "汽车": "car",
+            "轿车": "car",
+            "消防栓": "fire hydrant",
+            "摩托车": "motorcycle",
+            "机车": "motorcycle",
+            "停车计时器": "parking meter",
+            "楼梯": "stairs",
+            "台阶": "stairs",
+            "桥": "bridge",
+            "桥梁": "bridge",
+            "烟囱": "chimney",
+            "船": "boat",
+            "船只": "boat",
+            "棕榐树": "palm tree",
+            "山": "mountain",
+            "山脉": "mountain",
+            "出租车": "taxi",
+            "計程車": "taxi",
+        }
+        
+        # 检查中文目标
+        for cn_target, en_target in chinese_targets.items():
+            if cn_target in prompt:
+                return en_target
+        
+        # 英文目标关键词
+        english_targets = [
             "traffic light", "traffic lights",
             "crosswalk", "crosswalks",
             "bicycle", "bicycles",
@@ -265,13 +304,24 @@ class RecaptchaV2Solver(CaptchaSolver):
             "taxi", "taxis",
         ]
         
-        for target in targets:
+        for target in english_targets:
             if target in prompt_lower:
                 return target
         
-        # 默认返回原始文本的一部分
+        # 尝试从 "with" 之后提取
         if "with" in prompt_lower:
-            return prompt.split("with")[-1].strip()
+            return prompt.split("with")[-1].strip().strip(".")
+        
+        # 尝试从中文 "包含" 之后提取
+        if "包含" in prompt:
+            parts = prompt.split("包含")
+            if len(parts) > 1:
+                # 提取目标并清理
+                target = parts[-1].strip()
+                # 移除常见后缀
+                for suffix in ["的所有图块", "的图块", "的图片", "图块", "图片"]:
+                    target = target.replace(suffix, "")
+                return target.strip()
         
         return "object"
 

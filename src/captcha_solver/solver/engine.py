@@ -3,6 +3,7 @@
 from loguru import logger
 from playwright.async_api import Page
 
+from ..ai.base import AIProviderType
 from ..browser import get_browser_pool
 from ..config import settings
 from .base import CaptchaSolver, CaptchaType, SolveResult
@@ -29,6 +30,7 @@ class SolverEngine:
         website_url: str,
         website_key: str,
         is_invisible: bool = False,
+        preferred_ai_provider: AIProviderType | None = None,
     ) -> SolveResult:
         """
         求解验证码
@@ -38,6 +40,7 @@ class SolverEngine:
             website_url: 目标网站 URL
             website_key: 网站 site key
             is_invisible: 是否为隐形验证码
+            preferred_ai_provider: 首选 AI 提供者
             
         Returns:
             SolveResult: 求解结果
@@ -73,7 +76,10 @@ class SolverEngine:
                 
                 # 执行求解
                 logger.info(f"Starting captcha solve with {strategy.captcha_type.value}")
-                result = await strategy.solve(page, website_url, website_key)
+                result = await strategy.solve(
+                    page, website_url, website_key,
+                    preferred_ai_provider=preferred_ai_provider,
+                )
                 
                 return result
                 

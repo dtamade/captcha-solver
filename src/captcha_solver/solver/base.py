@@ -3,8 +3,12 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from playwright.async_api import Page
+
+if TYPE_CHECKING:
+    from ..ai.base import AIProviderType
 
 
 class CaptchaType(str, Enum):
@@ -69,6 +73,7 @@ class CaptchaSolver(ABC):
         page: Page,
         website_url: str,
         website_key: str,
+        preferred_ai_provider: "AIProviderType | None" = None,
     ) -> SolveResult:
         """
         求解验证码
@@ -77,6 +82,7 @@ class CaptchaSolver(ABC):
             page: Playwright 页面对象
             website_url: 目标网站 URL
             website_key: 网站 site key
+            preferred_ai_provider: 首选 AI 提供者
             
         Returns:
             SolveResult: 求解结果

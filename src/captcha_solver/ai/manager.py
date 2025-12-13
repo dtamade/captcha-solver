@@ -112,19 +112,24 @@ async def get_ai_manager() -> AIManager:
         _ai_manager = AIManager()
         
         # 注册提供者 (按优先级)
-        # 1. SAM2 (主力)
+        # 1. SAM3 (主力 - Meta 在线 API)
+        if settings.sam3_enabled:
+            from .providers.sam3 import SAM3Provider
+            _ai_manager.register_provider(SAM3Provider(), priority=0)
+        
+        # 2. SAM2 (备选 - 本地部署)
         if settings.sam2_enabled:
             from .providers.sam2 import SAM2Provider
-            _ai_manager.register_provider(SAM2Provider(), priority=0)
+            _ai_manager.register_provider(SAM2Provider(), priority=1)
         
-        # 2. OpenAI (备选)
+        # 3. OpenAI (备选)
         if settings.openai_api_key:
             from .providers.openai import OpenAIProvider
-            _ai_manager.register_provider(OpenAIProvider(), priority=1)
+            _ai_manager.register_provider(OpenAIProvider(), priority=2)
         
-        # 3. Claude (备选)
+        # 4. Claude (备选)
         if settings.claude_api_key:
             from .providers.claude import ClaudeProvider
-            _ai_manager.register_provider(ClaudeProvider(), priority=2)
+            _ai_manager.register_provider(ClaudeProvider(), priority=3)
     
     return _ai_manager
