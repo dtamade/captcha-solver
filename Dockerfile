@@ -5,13 +5,11 @@
 # 多阶段构建 - 后端服务
 FROM python:3.11-slim AS backend-base
 
-# 系统依赖 (Playwright + PocketSphinx)
+# 系统依赖 (Playwright + Whisper)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
-    # PocketSphinx + pydub 依赖
-    libpulse-dev \
-    swig \
+    # Whisper 音频处理
     ffmpeg \
     # Playwright 依赖
     libnss3 \

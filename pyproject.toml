@@ -43,10 +43,8 @@ dependencies = [
     # 图像处理
     "pillow>=10.0",
     
-    # 语音识别 (Audio CAPTCHA)
-    "SpeechRecognition>=3.10",
-    "pydub>=0.25",
-    "pocketsphinx>=5.0",
+    # 语音识别 (Audio CAPTCHA) - Whisper 更准确
+    "faster-whisper>=1.0",
     
     # 支付 (可选)
     "stripe>=8.0",

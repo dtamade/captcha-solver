@@ -13,7 +13,7 @@ from ..domain.models import Task, TaskStatus, TaskType, Transaction, Transaction
 from ..auth.users import User  # 必须导入以确保 SQLAlchemy 关系映射正常工作
 from ..browser.pool import BrowserPool
 from ..solver.strategies.recaptcha_v2 import RecaptchaV2Solver
-from ..asr.local_asr import transcribe_pocketsphinx
+from ..asr.local_asr import transcribe_whisper_local
 
 # 全局浏览器池
 _browser_pool: Optional[BrowserPool] = None
@@ -57,7 +57,7 @@ async def solve_captcha_task(
                 if task.type in (TaskType.RECAPTCHA_V2, TaskType.RECAPTCHA_V2_INVISIBLE):
                     solver = RecaptchaV2Solver(
                         mode="audio",
-                        transcribe=transcribe_pocketsphinx,
+                        transcribe=transcribe_whisper_local,
                         language="en",
                     )
                 else:
