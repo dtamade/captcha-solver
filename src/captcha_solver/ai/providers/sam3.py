@@ -90,15 +90,17 @@ class SAM3Client:
     
     def __init__(
         self,
-        verify_ssl: bool = True,
+        verify_ssl: bool | None = None,
         model_version: str = "DENSE_TRACKING",
         proxy: str | None = None,
         timeout: float = 60.0,
     ):
-        self.verify_ssl = verify_ssl
+        # 从项目配置获取设置
+        self.verify_ssl = verify_ssl if verify_ssl is not None else settings.sam3_verify_ssl
         self.model_version = model_version
         self.timeout = timeout
-        self.proxy = proxy or os.environ.get('HTTPS_PROXY') or os.environ.get('HTTP_PROXY')
+        # 代理配置: 传入参数 > 项目配置
+        self.proxy = proxy if proxy is not None else settings.sam3_proxy
         
         # 会话状态
         self.lsd: str | None = None
@@ -569,8 +571,9 @@ class SAM3Provider(AIProvider):
     """SAM3 图像分割提供者"""
     
     def __init__(self):
-        self.verify_ssl = settings.sam3_verify_ssl if hasattr(settings, 'sam3_verify_ssl') else True
-        self.proxy = settings.sam3_proxy if hasattr(settings, 'sam3_proxy') else None
+        # 从项目配置获取设置
+        self.verify_ssl = settings.sam3_verify_ssl
+        self.proxy = settings.sam3_proxy
         self._client: SAM3Client | None = None
         self._temp_dir = tempfile.mkdtemp(prefix="captcha_solver_sam3_")
     

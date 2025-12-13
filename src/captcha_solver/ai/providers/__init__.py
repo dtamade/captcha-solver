@@ -2,10 +2,10 @@
 
 from .claude import ClaudeProvider
 from .openai import OpenAIProvider
-from .sam2 import SAM2Provider
+from .sam3 import SAM3Provider
 
 __all__ = [
-    "SAM2Provider",
+    "SAM3Provider",
     "OpenAIProvider",
     "ClaudeProvider",
 ]
