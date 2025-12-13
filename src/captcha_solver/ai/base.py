@@ -7,7 +7,6 @@ from enum import Enum
 
 class AIProviderType(str, Enum):
     """AI 提供者类型"""
-    SAM2 = "sam2"
     SAM3 = "sam3"  # Meta SAM3 API
     OPENAI = "openai"
     CLAUDE = "claude"

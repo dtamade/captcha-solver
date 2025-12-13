@@ -31,8 +31,6 @@ class Settings(BaseSettings):
     browser_proxy: str | None = None
 
     # AI 配置
-    sam2_enabled: bool = False
-    sam2_api_url: str | None = None
     sam3_enabled: bool = True  # SAM3 默认启用（使用 Meta 在线 API）
     sam3_verify_ssl: bool = True
     sam3_proxy: str | None = None
