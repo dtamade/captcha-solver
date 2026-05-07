@@ -1,40 +1,126 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-.venv/
-venv/
-env/
-*.egg-info/
-dist/
-build/
+# 参考资料目录（不纳入版本控制）
+/reference/
 
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
+examples/*/*/lib/
+examples/*/*/bin/
+examples/*/*.exe
+examples/*/*.o
+examples/*/*.ppu
+examples/*/lib/
+examples/*/bin/
+examples/fafafa.core.sync.namedEvent/*.dbg
+examples/fafafa.core.os/bin/
+examples/fafafa.core.os/lib/
+examples/fafafa.core.os/bin/**/*.dbg
+examples/fafafa.core.os/bin/**/*.exe
 
-# Environment
-.env
-.env.local
-.env.*.local
+plays/*/*/lib/
+plays/*/*/bin/
+plays/*/*.exe
+plays/*/*.o
+plays/*/*.ppu
+plays/lib/
+plays/bin/
 
-# Data
-data/*.db
-data/*.sqlite
+tests/*/bin/
+tests/*/.lazarus/
+tests/*/lib/
+tests/fafafa.core.os/bin/
+tests/fafafa.core.os/lib/
+tests/fafafa.core.os/logs/
 
-# Logs
-*.log
-logs/
+# Generated logs/artifacts (local runs)
+tests/run_all_tests_summary*.txt
+tests/_run_all_logs/
+tests/_run_all_logs_ps/
+tests/_windows_*/
+tests/*/logs/
+tests/*/*/logs/
+tests/_run_all_logs_sh/
+tests/bin/
+tests/*/*.exe
+tests/*/*.o
+tests/*/*.ppu
+tests/*/*/lib
+tests/*/*/bin
+release
+tests/fafafa.core.simd/nonx86.optin/
 
-# Tests
-.pytest_cache/
-.coverage
-htmlcov/
+tests/*/backup/
+tests/fafafa.core.csv/tmp/
+tests/fafafa.core.csv/*.csv
+tests/fafafa.core.collections/fafafa.core.collections.vec/bin
+tests/fafafa.core.mem.pool.fixedSlab/build/
+tests/lib/x86_64-linux/
+tests/*/*/lib
+tests/*/*/bin
+tests/leak_test_bin/
+tests/leak_test_logs/
 
-# Node (frontend)
-node_modules/
-frontend/dist/
+
+src/*.o
+src/*.ppu
+benchmarks/*/*.exe
+benchmarks/*/*.o
+benchmarks/*/*.ppu
+benchmarks/*/bin
+benchmarks/*/lib
+
+
+
+src/tests/lib
+src/tests/bin
+bin/*
+
+lib/
+!lib/*/libmimalloc.*
+!lib/*/mimalloc.dll
+*.o
+*.exe
+*.ppu
+
+# Local log artifacts
+async-boundary.log
+async-boundary.log.*
+
+# Generated copytree test artifacts (local runs)
+copytree_aslink_*/
+copytree_symlink_*/
+tests/*/copytree_aslink_*/
+tests/*/copytree_symlink_*/
+
+# Editor/backup artifacts
+*.backup
+*.bak
+*.pas.backup*
+*.lpr.backup*
+.ace-tool/
+.claude/worktrees/
+
+# Temporary files
+temp_*.txt
+*.tmp
+*~
+commit-msg.txt
+build_debug.log
+test_diagnostic_report.txt
+
+# Build artifacts (root level)
+*.compiled
+*.dbg
+*.rst
+*.lps
+*.rsj
+*.a
+
+# Output directories
+out/*
+!out/.gitkeep
+vendor/
+# Additional generated test logs at module root/reports
+tests/*/*.log
+tests/*/reports/*.log
+
+# Generated crypto test reports
+tests/fafafa.core.crypto/reports/tests_crypto*.xml
+tests/fafafa.core.crypto/reports/tests_list.txt
