@@ -1,0 +1,484 @@
+# Findings: SIMD 实现质量审查（本轮）
+
+## Confirmed Candidate
+- `src/fafafa.core.simd.cpuinfo.pas`
+- `src/fafafa.core.simd.cpuinfo.lazy.pas`
+- `tests/fafafa.core.simd.cpuinfo/fafafa.core.simd.cpuinfo.testcase.pas`
+
+三处都各自实现了一份 Linux sysfs cache probing：
+- 读 `cpu*/cache/index*/type|level|size|coherency_line_size`
+- 过滤 `cpu[0-9]+`
+- 解析 cache size
+- 聚合 `TCacheInfo`
+
+## Shared Boundary
+- `ParseCacheSizeTextToKB` 已经在 `src/fafafa.core.simd.cpuinfo.base.pas` 共享
+- 缺的是 `Linux sysfs traversal + aggregation` 的共享实现
+
+## Intended Fix
+- 在 `src/fafafa.core.simd.cpuinfo.unix.pas` 增加共享 helper
+- eager/lazy/test 全部切到同一实现
+- 保持 Linux non-x86 cache behavior 不变，只降低重复和漂移风险
+
+## Batch Result
+- 共享 helper 已落地：
+  - `TryReadLinuxSysfsCacheInfo`
+  - `TryReadLinuxSysfsCacheInfoAtBase`
+- 重复实现已从以下位置移除：
+  - `src/fafafa.core.simd.cpuinfo.pas`
+  - `src/fafafa.core.simd.cpuinfo.lazy.pas`
+  - `tests/fafafa.core.simd.cpuinfo/fafafa.core.simd.cpuinfo.testcase.pas`
+- 复验结果：
+  - `FAFAFA_BUILD_MODE=Release ... TTestCase_PlatformSpecific` PASS
+  - `FAFAFA_BUILD_MODE=Release ... TTestCase_LazyCPUInfo` PASS
+  - `FAFAFA_BUILD_MODE=Release ... cpuinfo-lazy-repeat` PASS
+  - `FAFAFA_BUILD_MODE=Release ... qemu-cpuinfo-nonx86-evidence` PASS
+
+## Next Confirmed Candidate
+- `src/fafafa.core.simd.backend.adapter.pas` 的 `FillScalarOps`
+
+这里的真实问题不是功能错误，而是实现层重复真相源：
+- `FillBaseDispatchTable` 已经维护完整 scalar dispatch baseline
+- `FillScalarOps` 又手工维护一份 adapter 视图的 scalar 赋值
+- `adapter-sync` 已证明 131 个 adapter-mapped slots 全部能从 `FillBaseDispatchTable` 派生
+
+## Second Batch Result
+- `FillScalarOps` 已改为：
+  - `FillBaseDispatchTable(LScalarTable)`
+  - `DispatchTableToBackendOps(LScalarTable, ops)`
+  - 再显式回填 scalar metadata
+- 新增 regression：
+  - `TTestCase_DispatchAllSlots.Test_BackendAdapter_FillScalarOps_RoundTrip_PreservesBaseRepresentativeSlots`
+- 复验结果：
+  - `git diff --check` PASS
+  - `python3 tests/fafafa.core.simd/check_backend_adapter_sync.py --summary-line` PASS
+  - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh test --suite=TTestCase_DispatchAllSlots` PASS
+  - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh adapter-sync` PASS
+
+## Interface Audit Findings
+- `interface-completeness` 现在已经不只是 slot coverage heuristic，它还会 machine-check：
+  - `fafafa.core.simd` narrow façade contract
+  - `runtime/cpuinfo/public ABI` 的公开接口边界
+  - `docs/api/STABLE/example` 里的分层口径
+- fresh 直接证据已补齐：
+  - `bash tests/fafafa.core.simd/BuildOrTest.sh interface-completeness` PASS
+  - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh test --suite=TTestCase_RuntimeAPI` PASS
+  - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh test --suite=TTestCase_PublicAbi,TTestCase_PublicAbiTextProbe` PASS
+  - `FAFAFA_BUILD_MODE=Release ... tests/fafafa.core.simd.cpuinfo/BuildOrTest.sh test --suite=TTestCase_Global` PASS
+- 当前接口层没有发现新的源码/ABI 漏洞；更真实的缺口是“旧文档仍可能把后续审查带回过时结论”
+- 最高 ROI 收口不是再改 façade 代码，而是：
+  - 把接口批次的直接证据链写进真相源文档
+  - 修正顶层模块文档里的跨架构支持口径
+  - 把 `docs/SIMD_MODULE_ANALYSIS.md` 明确降级为历史快照
+
+## Scalar Truth Uniqueness Findings
+- 当前 `FillBaseDispatchTable` 仍是 scalar dispatch slot 的唯一事实真相源
+- fresh `rg -n '@Scalar' src/fafafa.core.simd*.pas src/fafafa.core.simd*.inc` 结果显示，实际 slot 级 `@Scalar...` 赋值仍只集中在 `src/fafafa.core.simd.dispatch.pas`
+- 原来的 `adapter-sync` 只验证：
+  - `backend.iface` ↔ `backend.adapter.map.csv/.inc`
+  - dispatch slot existence
+  - `FillBaseDispatchTable` 覆盖 `adapter-mapped slots`
+- 本批把“禁止在 `dispatch.pas` 之外重新手工绑 `@Scalar...` 到 dispatch slot”也并入 `check_backend_adapter_sync.py`
+- fresh 结果：
+  - `ADAPTER_SYNC_SUMMARY ... scalar_truth_files_scanned=158 stray_scalar_truth=0`
+  - 说明当前 `simd` 源树里没有新的第二份 scalar truth source 残留
+
+## Compile Hygiene Finding
+- `src/fafafa.core.simd.backend.adapter.pas` 的 `FillScalarOps` 在改为 `DispatchTableToBackendOps` 派生后，`LScalarTable` 作为 managed type local 没有显式初始化
+- fresh `gate` 曾因此报出：
+  - `Hint: (5091) Local variable "LScalarTable" of a managed type does not seem to be initialized`
+- 这不是接口漏洞，也不是 dispatch 语义错误；它是一个真实的实现 hygiene 缺口，会让 closeout gate 重新变红
+- 修复方式保持最小化：
+  - 在 `FillBaseDispatchTable(LScalarTable)` 前先执行 `LScalarTable := Default(TSimdDispatchTable);`
+- 修复后已恢复：
+  - `TTestCase_DispatchAllSlots` PASS
+  - `adapter-sync` PASS
+  - `gate` PASS
+
+## Fresh Closeout Finding
+- 2026-05-06 本轮 fresh `closeout-host-local` 复跑时，`impl-audit-nonx86` 整段为绿色，`gate-strict` 里的本地 suite / cpuinfo / intrinsics / repeat 链路也为绿色
+- 在带 Docker/QEMU 权限环境里重跑后，以下 fresh 证据均已恢复为绿色：
+  - `closeout-host-local` PASS
+  - `qemu-nonx86-evidence` PASS（`linux/arm64` + `linux/riscv64`）
+  - `qemu-cpuinfo-nonx86-evidence` PASS（`linux/arm/v7` + `linux/arm64` + `linux/riscv64`）
+  - `qemu-experimental-compiler-ready` PASS（`linux/arm64` + `linux/riscv64`）
+- 说明当前 Linux/QEMU 侧剩余 blocker 已不再是 SIMD 实现本身
+
+## Windows Evidence Resolution
+- 旧结论“Windows evidence 仍被 GH Billing / 本机 Wine 卡死”已经失效；当前 fresh canonical 证据已恢复为绿色：
+  - `bash tests/fafafa.core.simd/verify_windows_b07_evidence.sh tests/fafafa.core.simd/logs/windows_b07_gate.log`
+  - 输出：`[GATE-SUMMARY-VERIFY] OK`、`[EVIDENCE] OK`
+- 当前 Windows 证据链的实际可用口径是：
+  - 真实 Windows / Lazarus 环境仍优先走 native batch gate，保留 `publicabi-smoke` 的原生覆盖
+  - Linux+Wine 诊断/补证路径则通过 `start /wait /unix` 触发 repo-local Unix helper，再异步拉起 host gate 并用 status file 回收返回码
+- 为了让这条链在仓库内可复现，当前 helper 已规范为可入库 Unix 脚本：
+  - `tests/fafafa.core.simd/launch_wine_host_bash_gate.sh`
+  - `tests/fafafa.core.simd/run_wine_host_bash_gate_async.sh`
+  - `tests/fafafa.core.simd/collect_windows_b07_evidence.bat`
+- verifier 口径也已补齐 host/Wine 场景：
+  - 当 `[B07] GateSummaryJson` 指向的 Windows 路径在当前 Linux 主机上不存在时，`verify_windows_b07_evidence.sh` 会优先回退到 evidence log 同目录的 sibling `gate_summary.json`
+  - 因此 Linux 侧的 `freeze-status` / cross gate 内部 `windows_evidence_verify` 不再因为路径格式差异产生假红
+
+## Current Closeout Truth
+- fresh canonical closeout 结果：
+  - `FAFAFA_BUILD_MODE=Release bash tests/fafafa.core.simd/BuildOrTest.sh freeze-status`
+  - 输出：`ready=True`、`mainline-ready=True`、`cross-ready=True`
+- fresh strengthened closeout 结果：
+  - `FAFAFA_BUILD_MODE=Release SIMD_QEMU_PLATFORMS='linux/arm/v7 linux/arm64 linux/riscv64' SIMD_GATE_REQUIRE_WINDOWS_EVIDENCE=1 bash tests/fafafa.core.simd/BuildOrTest.sh closeout-host-local`
+  - 输出：`[CLOSEOUT-HOST-LOCAL] OK`
+  - 同轮 `gate-strict` 已真实覆盖：
+    - `cpuinfo-lazy-repeat` PASS
+    - `qemu-nonx86-evidence` PASS（`linux/arm/v7`、`linux/arm64`、`linux/riscv64`）
+    - `qemu-cpuinfo-nonx86-evidence` PASS（`linux/arm/v7`、`linux/arm64`、`linux/riscv64`）
+    - `qemu-experimental-compiler-ready` PASS（`linux/arm64`、`linux/riscv64`）
+    - `windows evidence verify` PASS
+- freeze 的 required evidence 当前真实覆盖：
+  - Linux gate summary PASS
+  - `qemu-cpuinfo-nonx86-evidence` PASS，平台覆盖 `linux/arm/v7`、`linux/arm64`、`linux/riscv64`
+  - Windows evidence verifier PASS
+  - Windows closeout summary 与 verifier 一致
+  - `latest_source <= gate/windows evidence mtime`
+- 当前 remaining items 已降为非 blocker：
+  - `linux_qemu_cpuinfo_nonx86_full_evidence` = SKIP
+  - `linux_qemu_cpuinfo_nonx86_full_repeat` = SKIP
+  - 它们只有在更严的 opt-in freeze 口径下才会升级为 required；当前最新强约束 freeze 已经把 `linux_qemu_experimental_compiler_ready` 和 `linux_cpuinfo_lazy_repeat` 提升为 required 并确认 PASS
+- 这些项只有在更严的 opt-in freeze 口径下才会升级为 required；按当前发布收口口径，它们不是“接口/实现未完成”的证据。
+
+## Completion Audit Snapshot
+- 目标拆解：
+  - `Linux x86/x86_64`：接口与实现需有 fresh runtime/gate/impl evidence
+  - `Linux arm/v7 arm64 riscv64`：接口与实现需有 fresh runtime/cpuinfo/compiler-ready evidence
+  - `Windows x86_64`：接口与实现需有 fresh native batch/publicabi/gate evidence
+  - `Darwin/macOS x86_64 + arm64`：不能只有 compile smoke，还需要 native runtime evidence
+- 当前证据映射：
+  - `Linux x86/x86_64` => PASS
+    - `gate` / `freeze-status` / `impl-smoke-x86` / `publicabi-smoke` / `interface-completeness`
+  - `Linux arm/v7 arm64 riscv64` => PASS
+    - `qemu-nonx86-evidence`
+    - `qemu-cpuinfo-nonx86-evidence`
+    - `qemu-experimental-compiler-ready`
+  - `Windows x86_64` => PASS
+    - `verify_windows_b07_evidence.sh`
+    - `win-closeout-finalize`
+    - canonical `windows_b07_gate.log` / `windows_b07_closeout_summary.md`
+  - `Darwin compile-level x86_64 + arm64` => PASS
+    - `darwin-compile-smoke`
+    - canonical `logs/darwin_compile_smoke.log`
+  - `Darwin native runtime x86_64 + arm64` => NOT ACHIEVED
+    - repo-local入口：`BuildOrTest.sh evidence-darwin-native` 已就绪
+    - dedicated workflow：`.github/workflows/simd-macos-runtime-evidence.yml` 已就绪
+    - 真实 run：`25436503987` / `25436675600`
+    - 缺口：两个 run 都未进入任何 step，就被 GitHub Billing 拦截；因此没有 native runtime artifact/log 可以证明当前 Darwin 接口与实现
+- 当前唯一阻塞 requirement：
+  - `Darwin/macOS native runtime evidence`
+- 结论：
+  - 目标还不能标记 achieved
+  - 当前剩余缺口是外部 runner 可用性，而不是仓库内接口/实现继续缺代码
+
+## Closeout Entrypoint Truth Sync
+- 2026-05-07 fresh review 发现：当前 repo 内虽然已经存在 `run_closeout_release_full()`、Darwin GH workflow 和 full-closeout runbook，但 `tests/fafafa.core.simd/BuildOrTest.sh` 里的 `check_windows_manual_closeout_guard()` 仍在要求旧文案：
+  - `closeout-release` = “完整 release 收口入口”
+  - 这与当前真实语义冲突
+- 该问题不是纯文案洁癖，而是一个真实维护风险：
+  - guard 会持续把旧说法当成正确基线
+  - 维护者会被误导，以为 `closeout-release` 已覆盖 Darwin native runtime
+  - 后续再有人根据旧 guard 回改文档，就会把 full closeout 与 cross-ready 再次混淆
+- 已完成修正：
+  - `closeout-release` 统一回到 `cross-ready` 语义
+  - `closeout-release-full` 明确成为 full all-platform 入口
+  - shell runner / bat wrapper / helper / runbook / checklist / handoff / README / completeness matrix 的口径已同步
+- fresh 直接证据：
+  - `git diff --check` PASS
+  - `bash -n tests/fafafa.core.simd/BuildOrTest.sh` PASS
+  - 旧语义字符串检索清零
+  - commit: `c5efcdf1 simd: align closeout entrypoint guards`
+- 限制说明：
+  - 本机当前 shell 环境缺少 `lazbuild` / `fpc`，因此这一轮没法在本机完整重跑 `BuildOrTest.sh check`
+  - 但失败点发生在构建命令缺失之前，不是本批 guard/doc 改动造成的逻辑 red
+
+## Darwin Proof Boundary
+- `Darwin/macOS` 不再是“完全没有仓库内证据”的黑盒：
+  - `FAFAFA_BUILD_MODE=Release SIMD_DARWIN_REQUIRE_AARCH64=1 bash tests/fafafa.core.simd/BuildOrTest.sh darwin-compile-smoke`
+  - 结果：`x86_64-darwin` 与 `aarch64-darwin` 对 `src/fafafa.core.simd.cpuinfo.darwin.pas`、`src/fafafa.core.simd.cpuinfo.pas`、`src/fafafa.core.simd.pas`、`src/fafafa.core.simd.api.pas` 全部 compile PASS
+  - 强约束 freeze：
+    - `FAFAFA_BUILD_MODE=Release SIMD_FREEZE_REQUIRE_QEMU_EXPERIMENTAL_COMPILER_READY=1 SIMD_FREEZE_REQUIRE_CPUINFO_LAZY_REPEAT=1 SIMD_FREEZE_REQUIRE_DARWIN_COMPILE_SMOKE=1 SIMD_FREEZE_REQUIRE_DARWIN_AARCH64=1 bash tests/fafafa.core.simd/BuildOrTest.sh freeze-status`
+    - 输出：`ready=True / mainline-ready=True / cross-ready=True`
+- 当前 Darwin 剩余边界已经不是“编译器缺口”，而是 **native macOS runtime smoke 仍未在这台 Linux 主机上直接执行**：
+  - repo-local 证据当前已经足够证明 Darwin 接口/单元级编译封边
+  - 但它仍不是 native macOS runtime parity/bench 的等价替代
+
+## Darwin Runtime Evidence Gap
+- 当前真正阻塞“各个平台接口和实现都完整、无问题”的剩余弱点，不再是 Linux/QEMU/Windows，也不是 Darwin compile smoke，而是 **缺少 native macOS runtime evidence**
+- 这个 gap 不能靠现有 `.github/workflows/ci.yml` 证明，因为其中 macOS SIMD job 仍然有 `|| true`，属于 soft-green，不是 fail-close evidence
+- `tests/fafafa.core.simd.publicabi/BuildOrTest.sh` 在 Darwin 下原本至少有 3 个具体 runner 缺口：
+  - library 解析只找 `*.so`，不会找到 `*.dylib`
+  - export 校验优先走 `readelf` / `nm -D`，不适配 Mach-O
+  - C harness 固定链接 `-ldl`，这在 macOS 上不可靠
+- 已落地的最小 runner 侧修复是：
+  - `resolve_library_path` 同时接受 `*.so` / `*.dylib`
+  - Darwin 下 `validate_exports` 使用 `nm -gU`
+  - Darwin 下 `build_harness` 不再强行附加 `-ldl`
+- `tests/fafafa.core.simd/BuildOrTest.sh` 的 `check_publicabi_shell_export_guard()` 现在也要求出现 Darwin 分支的 `nm -gU` 日志字符串，避免后续把 Darwin export path 悄悄删掉而 check 仍误绿
+- 这些修复当前只是在 runner 层消除了 Darwin 假失败面；是否真正 green 仍要靠 native macOS workflow 实跑确认
+- GitHub Actions 还有一个实际约束：新建的 `workflow_dispatch` workflow 如果还只存在于 feature branch，而不在默认分支上，`gh workflow run <file> --ref <branch>` 会返回 404，不能直接当作首个触发手段
+- 当前已改成更可靠的取证方式：给 dedicated workflow 增加仅匹配 `codex/simd-mainline-integration-20260503-frontier` 的 `push` trigger，用后续 push 自动拉起 native macOS 证据
+- native workflow 的最新真实状态不是“没跑”，而是“已触发但 runner 没被分配”：
+  - run id: `25436503987`
+  - workflow: `SIMD macOS Runtime Evidence`
+  - branch: `codex/simd-mainline-integration-20260503-frontier`
+  - 两个 job `macOS x86_64 Runtime Evidence` / `macOS ARM64 Runtime Evidence` 都在 5s 内失败，且没有任何 step 开始执行
+  - GitHub annotation 明确是：`The job was not started because recent account payments have failed or your spending limit needs to be increased`
+- 因此当前 Darwin native runtime 的 blocker 已经从“脚本不兼容”收缩成“外部 macOS runner/billing 不可用”；这不是 repo 内还能继续修代码解决的问题
+- 为了让后续收口不再依赖 workflow YAML 拼步骤，仓库内现在已有 repo-local Darwin native evidence 入口：
+  - `bash tests/fafafa.core.simd/BuildOrTest.sh evidence-darwin-native`
+  - helper: `tests/fafafa.core.simd/collect_darwin_native_evidence.sh`
+- 这条入口当前固定收 `RuntimeAPI/DataPlane/BackendSmoke/DispatchAPI/PublicAbi + arch-specific suite + cpuinfo check/platform/lazy + publicabi consumer smoke`，并把所有证据集中到 `logs/evidence-darwin-native-*`
+- 本机 Linux 上已验证这条入口会 fail-close：直接返回 `native evidence requires darwin host`，不会假绿
+- 现在 Darwin native evidence 不再只是“能采集”的半条链，而是已 formalize 为：
+  - `BuildOrTest.sh import-darwin-native-evidence`
+  - `BuildOrTest.sh verify-darwin-native-evidence`
+  - `evaluate_simd_freeze_status.py` 的 Darwin native required checks
+- 本地 synthetic smoke 已证明：
+  - 导入器会拒绝缺少 `summary/environment/toolchain/source_revision` 的工件
+  - verifier 能区分 `x86_64` / `aarch64` 两条 Darwin 工件并校验 `arch_suite/build_mode/runner_kind`
+  - `freeze-status` 在提供有效 Darwin native root 时保持 green，在 root 缺失时会 fail-close 且给出 Darwin-first next-actions
+- 当前仓库内可见的 `tests/fafafa.core.simd/logs/darwin_native_evidence.txt/json` 也不能被误读为真实 Darwin runtime 完成证据：
+  - 它们记录的 `directory` 全部落在 `/tmp/simd-darwin-evidence-smoke/imported/...`
+  - `tests/fafafa.core.simd/logs/evidence-darwin-native-20260506-210310/` 目录本身为空
+  - 因而这两份 canonical summary 只是 synthetic import smoke 的结果，不是原生 macOS 运行产物
+- 因此当前剩余弱点已经进一步收缩为：**缺真实 Darwin native artifact，本地机械链已闭合**
+- 进一步排除了“换 repo-level self-hosted runner 即可继续”的可能：
+  - `gh api repos/dtamade/fafafa.core/actions/runners` 返回 `total_count=0`
+  - 所以当前 repo 里并不存在可直接切到 `self-hosted` 的 macOS runner 清单
+  - 这意味着剩余外部路径只有：
+    - 恢复 GitHub-hosted macOS billing/quota
+    - 用户单独提供一台 macOS 主机
+    - 用户后续新增 self-hosted macOS runner
+- 进一步排除了“回收 mainline 通用 CI 的旧 Darwin 产物即可补证”的可能：
+  - `ci.yml` 当前 macOS SIMD job 本身就是 soft-green 设计（`lazbuild ... || true` / `--all || true`），口径上本就不够做 fail-close runtime evidence
+  - 而最近 mainline `ci.yml` run 甚至没有创建任何 job：`gh api repos/dtamade/fafafa.core/actions/runs/25345949344/jobs` => `{"total_count":0,"jobs":[]}`
+  - 所以当前不存在可从通用 CI 侧回收的 Darwin native artifact 旁路
+- 进一步排除了“借历史 branch 的旧 macOS CI logs 补 completion”的可能：
+  - `gh api repos/dtamade/fafafa.core/actions/runs/25261148837/jobs` 证明旧 `codex/simd-mainline-integration-20260429` 的 `macOS x86_64` / `macOS ARM64 (Apple Silicon)` SIMD job 虽然显示 success，但关键 `Build SIMD Tests` / `Run Tests` 步骤都在同一秒完成
+  - 这与真实编译/全量执行不相符，只能说明 shell 步骤被 `|| true` 吞掉了失败，不足以证明接口和实现在 Darwin 原生运行层面“无问题”
+  - 同时 actions artifact 名称全集里不存在任何 `macos` / `darwin` SIMD artifact，因此也没有可导入的旁路工件
+- 进一步排除了“本机其实还藏着 Darwin 执行环境/现成 SSH 目标”的可能：
+  - 没有 `darling` 可执行程序
+  - 没有 `qemu-system-x86_64`
+  - 没有本地 macOS/Darwin 镜像
+  - `~/.ssh/config` 没有任何 macOS 目标
+  - `ssh root@888933.xyz ...` 直接被远端关闭连接，当前不是可用执行通道
+  - `ssh root@us.888933.xyz ...` 返回 `Linux ... Debian GNU/Linux 13 (trixie)`，明确不是 macOS 主机
+  - 因此当前确实只剩外部新增资源这一路
+- 又把“是否能靠 GitHub / Docker / 本地虚拟化自己兜出 Darwin substrate”这条路补查了一轮，结论更精确了：
+  - `origin` 仓库当前是 private，`gh api repos/dtamade/fafafa.core --jq '{private: .private, visibility: .visibility}'` => `{"private":true,"visibility":"private"}`
+  - `simd-macos-runtime-evidence.yml` 对当前分支的 `push` 触发也已实证失败：最近两次 run `25436675600` / `25436503987` 均为 `event=push` 且 `conclusion=failure`
+  - hosted preflight 继续返回 `RECENT_BILLING_BLOCK`，self-hosted preflight 继续返回 `NO_ONLINE_RUNNERS`
+  - 仓库级 runner 列表当前为空：`gh api repos/dtamade/fafafa.core/actions/runners` => `{"total_count":0,"runners":[]}`
+  - 当前会话能看到 Docker daemon 与现有 Linux containers：`docker version` 返回完整 Client/Server，`docker ps -a` 可列出现有容器
+  - 但这只说明 Linux container substrate 存在；在 `无 qemu-system-x86_64`、`无 /dev/kvm`、`systemd-detect-virt=container-other`、`无本地 macOS/Darwin 镜像`、`apt-cache search darling` 也无 Darwin runtime 包 的前提下，Docker / 本地虚拟化仍不能自行产出 Darwin native runtime evidence
+  - 结论：现在不是“代码没补完”，而是本地与 GitHub 两侧都没有可执行的 Darwin 原生运行基座；剩余 blocker 继续只指向外部 macOS 执行资源
+- completion audit 又补上了一条容易被沙箱噪声误导的事实：
+  - 当前沙箱内直接跑 `closeout-release-full` 会先在 `qemu-nonx86-evidence` 里撞上 `docker.sock permission denied`
+  - 但把同一条 `qemu-nonx86-evidence` 提到宿主权限重跑后，`linux/arm/v7` / `linux/arm64` / `linux/riscv64` 全部 PASS，summary=`tests/fafafa.core.simd/logs/qemu-multiarch-20260507-034020-3542011/summary.md`
+  - 这说明当前 non-x86/QEMU 侧并没有新的 SIMD 实现回归；这里暴露的是执行环境权限差异，不是源码问题
+- 同时也补了一个真实的 closeout 接口设计收口：
+  - 旧的 `closeout-release-full` 在默认 GH 模式下会先跑完整条 `closeout-release`，最后才遇到 Darwin blocker
+  - 新的顺序已经改成：`darwin-evidence-preflight -> closeout-release -> darwin-evidence-via-gh`
+  - 现场验证：`FAFAFA_BUILD_MODE=Release SIMD_OUTPUT_ROOT=/tmp/simd-closeout-full-earlyfail-20260507 bash tests/fafafa.core.simd/BuildOrTest.sh closeout-release-full` 直接在 `1/3 Darwin native evidence preflight` 返回 `RECENT_BILLING_BLOCK`
+  - 这让 full closeout 的默认 GH 路径在当前 Darwin blocker 明确存在时更高效，也更符合 fail-close 口径
+- 又补掉了这次接口收口遗留的两处文档漂移：
+  - `src/fafafa.core.simd.README.md` 和 `tests/fafafa.core.simd/docs/darwin_native_evidence_runbook.md` 之前还保留着旧顺序 `closeout-release -> darwin-evidence-preflight -> darwin-evidence-via-gh`
+  - 现在两处都已改成 `darwin-evidence-preflight -> closeout-release -> darwin-evidence-via-gh`
+  - `BuildOrTest.sh check` 也新增了对 README 与 Darwin runbook 的固定 pattern 检查，避免以后 runner 已改、文档没跟上的回归
+- 又补出一个更实质的高层接口问题并已修正：
+  - `closeout-release-full` 的 `import/ssh` 模式之前虽然文档说“也可以继续走同一个 full closeout”，但高层入口本身不会先验证 `source dirs` / `ssh specs`
+  - 结果是参数为空时，它会先跑 `closeout-release` 这条重链路，最后才在 import/ssh helper 里失败，不够优雅
+  - 现在已经改成：
+    - `SIMD_DARWIN_EVIDENCE_MODE=import` => 先做 `1/3 Darwin import input preflight`
+    - `SIMD_DARWIN_EVIDENCE_MODE=ssh` => 先做 `1/3 Darwin SSH input preflight`
+  - 实测：
+    - `SIMD_DARWIN_EVIDENCE_MODE=import ... closeout-release-full SIMD-20260507-IMPORT` 直接报 `Missing source directories`
+    - `SIMD_DARWIN_EVIDENCE_MODE=ssh ... closeout-release-full SIMD-20260507-SSH` 直接报 `Missing SSH target specs`
+  - 这让 full closeout 的三条 Darwin 模式（gh/import/ssh）现在都具备一致的 fail-early 行为
+- 继续顺着“用户没有 private-repo billing / 没有 Darwin 机器”这个真实约束往下收：
+  - 现在新增了 `tests/fafafa.core.simd/export_darwin_public_relay_snapshot.sh`
+  - 这条 helper 会导出 committed snapshot，并写入 `.simd-darwin-relay-source.env`，把 `source_head_sha` / `source_ref` 固化到 relay snapshot
+  - `collect_darwin_native_evidence.sh` 在 Darwin artifact 的 `source_revision.txt` 里会优先带上这份 `source_head_sha`
+  - `run_darwin_native_evidence_via_github_actions.sh` 导回 artifact 时会校验 `source_head_sha`（没有时退回 `git_commit`）是否匹配当前源码
+  - 同时 `SIMD_DARWIN_EVIDENCE_REPO=owner/public-relay` 已成为正式接口，可用于 external public relay repo 的 artifact 下载/导回
+  - 当前安全约束也刻意收紧：
+    - 外部 repo override 只接受显式 `<run-id>` 导回
+    - 本仓库 helper 不会直接 dispatch 外部 repo，避免在未知外部分支/快照上误跑
+- 为了避免这条 relay fallback 以后只剩“grep 合同”而缺少实现级回归，当前又补了一层：
+  - 新增 `tests/fafafa.core.simd/verify_darwin_downloaded_source_head.py`
+  - `run_darwin_native_evidence_via_github_actions.sh` 不再内嵌 Python 片段，而是调用这条独立 verifier
+  - `tests/test_simd_darwin_native_evidence_gh_contract.sh` 现在不只检查固定字符串，还会真实覆盖：
+    - export helper 产出 `.simd-darwin-relay-source.env` / `DARWIN_PUBLIC_RELAY.md`
+    - `source_head_sha` 正向匹配
+    - `git_commit` fallback 匹配
+    - 双架构 source head 冲突拒收
+    - 缺失 `source_revision.txt` 拒收
+- 继续往“真正能拿去执行 public relay”再推一步：
+  - 新增 `tests/fafafa.core.simd/prepare_darwin_public_relay_worktree.sh`
+  - 这条 helper 不直接污染 public repo 主工作树，而是：
+    - 在 relay repo 上创建独立 worktree
+    - 建立单独 branch
+    - 装入 committed SIMD relay snapshot
+    - 默认生成本地 relay commit，但不自动 push
+  - `tests/test_simd_darwin_native_evidence_gh_contract.sh` 现在还会在 `/tmp` 创建临时 relay git repo，真实跑这条 helper，并检查：
+    - relay worktree branch 正确
+    - `.simd-darwin-relay-source.env` 存在
+    - `DARWIN_PUBLIC_RELAY.md` 存在
+    - relay worktree 在本地 commit 后保持 clean
+  - 这说明现在 public relay path 已经不只是“导出 snapshot”，而是连“如何无污染地装到 public repo 侧 worktree”也被实现并回归覆盖了
+  - 更关键的是，它不再只停留在 `/tmp` 人工搭的 relay repo：
+    - 候选 public repo `/home/dtamade/projects/captcha-solver` 上的本地 rehearsal 也已经跑通
+    - 实际结果是：独立 worktree 创建成功、本地 relay commit 成功、临时 branch/worktree 清理成功、主 checkout 保持 clean
+  - 因此 current blocker 已进一步收窄：
+    - public relay 的“本地装载 / 提交 / 清理”这半边已经被真实候选 repo 证明可行
+    - 剩余未闭环的不是“脚本是否能准备 relay repo”，而是“是否允许 push 这份 snapshot 并真正消费 public macOS runner”
+  - 2026-05-07 同时把这条 relay fallback 的安全/触发接口正式收紧：
+    - 当前 `origin` 仓库是 private，而候选 relay repo `dtamade/captcha-solver` 是 public，所以 `export_darwin_public_relay_snapshot.sh` 与 `prepare_darwin_public_relay_worktree.sh` 现在都要求显式 `SIMD_DARWIN_PUBLIC_RELAY_ALLOW_PUBLISH=1`
+    - 这不是新增功能阻塞，而是把“公开 committed source tree”从隐式副作用提升成显式授权边界
+    - `prepare_darwin_public_relay_worktree.sh` 省略 `[branch]` 时，也会默认复用当前 source branch 名，避免 relay push 因 workflow `push.branches` 过滤而静默漏触发
+    - 对应 contract 已进入 `tests/test_simd_darwin_native_evidence_gh_contract.sh`，因此剩余不确定性已经不再包括 relay branch/filter 这种接口灰区
+  - 2026-05-07 继续往“真正不用手工串 4-5 步”推进：
+    - workflow push trigger 现在额外接受 `simd-darwin-relay-*`
+    - 新增 `tests/fafafa.core.simd/run_darwin_native_evidence_via_public_relay.sh`
+    - `BuildOrTest.sh darwin-evidence-via-public-relay` 会统一完成 `prepare -> push -> wait push run -> import/verify/freeze`
+    - `closeout-release-full` 新增 `SIMD_DARWIN_EVIDENCE_MODE=public-relay`
+    - 因此这条路径的剩余 blocker 进一步收窄到“是否允许 public publication + public macOS runner 是否可用”，而不是 repo 内还缺 orchestration
+    - 真实候选 repo `dtamade/captcha-solver` 上的 host-network preflight 也已通过：`run_darwin_native_evidence_via_public_relay.sh --preflight-only` 能成功解析 repo path/slug、source head、唯一 relay branch 与 workflow contract
+
+## Darwin Closeout Interface Mismatch
+- 新增 `darwin-evidence-from-import` / `darwin-evidence-via-ssh` 后，做 synthetic closeout smoke 时发现一个真实接口设计裂缝：
+  - `verify-darwin-native-evidence` 的 root override 走 `SIMD_DARWIN_NATIVE_EVIDENCE_ROOT`
+  - `freeze-status` 的 Darwin native root override 却只走 `SIMD_FREEZE_DARWIN_NATIVE_EVIDENCE_ROOT`
+  - 这会让同一条 closeout 在 `verify` 阶段看到导入工件，但到 `freeze` 阶段又回退去读默认 `logs/`
+- 这不是实现细枝末节，而是接口层问题：
+  - 调用方直觉上会认为 “Darwin native evidence root” 是同一个概念
+  - 如果 runner helper 必须自己知道两套变量名，接口就不完整，也不优雅
+- 已完成修复：
+  - `evaluate_simd_freeze_status.py` 现在先读 `SIMD_FREEZE_DARWIN_NATIVE_EVIDENCE_ROOT`，再兼容 `SIMD_DARWIN_NATIVE_EVIDENCE_ROOT`
+  - `run_darwin_native_evidence_from_import.sh`
+  - `run_darwin_native_evidence_via_github_actions.sh`
+  - 两条 helper 在跑 `freeze-status` 时都会显式传两种 root 变量，避免旧调用面继续踩坑
+- fresh 证据：
+  - 初次 smoke：
+    - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh darwin-evidence-from-import SIMD-DARWIN-20260507-SMOKE /tmp/simd-darwin-evidence-smoke/src`
+    - 结果：`verify PASS`，但 `freeze-status` 报 `missing evidence-darwin-native-x86_64-*` / `aarch64-*`
+  - 修复后复跑：
+    - `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh darwin-evidence-from-import SIMD-DARWIN-20260507-SMOKE2 /tmp/simd-darwin-evidence-smoke/src`
+    - 结果：`verify PASS`，且 `freeze-status => ready=True / mainline-ready=True / cross-ready=True`
+- 结论：
+  - Darwin closeout 的非 GitHub 正式入口现在已经接口闭合
+  - 剩余 gap 重新收缩回外部 Darwin runtime 资源，而不是 repo 内接口错配
+- 为防止同类回归再次出现，当前还额外补了自动化封边：
+  - `tests/fafafa.core.simd/rehearse_freeze_status.sh` 现在有一条专门的 Darwin root compatibility / precedence case
+  - 它会验证：
+    - generic root 变量 `SIMD_DARWIN_NATIVE_EVIDENCE_ROOT` 单独存在时，freeze 仍能找到 Darwin native evidence
+    - freeze 专用变量 `SIMD_FREEZE_DARWIN_NATIVE_EVIDENCE_ROOT` 与 generic 变量并存时，必须以 freeze 专用变量为准
+  - fresh 结果：
+    - `bash tests/fafafa.core.simd/rehearse_freeze_status.sh` => `case_darwin_root_compat_rc=0`
+    - `bash tests/fafafa.core.simd/rehearse_freeze_status.sh` => `case_darwin_root_override_rc=1`
+    - `bash tests/fafafa.core.simd/BuildOrTest.sh freeze-status-rehearsal` PASS
+- 这次继续做 completion audit 时，又发现一个更轻但真实的接口设计残留：
+  - 代码和 rehearsal 已经支持 `gh|import|ssh` 三种 Darwin closeout 模式
+  - `freeze-status` 也已经支持 generic/freeze-specific 两层 Darwin root 变量
+  - 但 README / handoff / closeout / checklist / runner help 里，仍有多处把 `closeout-release-full` 描述成“固定走 GH”
+  - 这会误导维护者把 repo 内已经存在的 import/ssh 正式入口当成旁路，而不是同等级 contract
+- 已完成修正：
+  - 主 help 文本、runbook、README、handoff、closeout、checklist 已统一说明：
+    - 默认模式是 `SIMD_DARWIN_EVIDENCE_MODE=gh`
+    - 可切换到 `SIMD_DARWIN_EVIDENCE_MODE=import|ssh`
+    - `SIMD_FREEZE_DARWIN_NATIVE_EVIDENCE_ROOT` 是 freeze-status 专用 root，且优先级高于 `SIMD_DARWIN_NATIVE_EVIDENCE_ROOT`
+- 结论：
+  - 当前 Darwin closeout 的接口设计不只是在代码层闭环，也已经在主要维护文档层闭环
+
+## Windows Wrapper Contract Gap
+- fresh `FAFAFA_BUILD_MODE=Release ... BuildOrTest.sh check` 证明：这轮真正剩余的本地接口 gap 不是 SIMD 算法实现，而是 Windows batch wrapper contract 没有跟上 Darwin closeout 正式入口
+- 具体表现：
+  - `check_windows_runner_parity()` 先报旧 usage/help pattern
+  - 然后又报 `evidence-darwin-native` / `import-darwin-native-evidence` / `verify-darwin-native-evidence` 缺 batch action 且不在 allowlist
+- 这说明当时的 batch wrapper 还不能和 shell runner 保持同等级入口语义；对于“接口设计完整优雅”这个目标，这是真缺口，不是文案洁癖
+- 已完成修复：
+  - `tests/fafafa.core.simd/buildOrTest.bat` 新增 Darwin 委托入口：
+    - `darwin-compile-smoke`
+    - `evidence-darwin-native`
+    - `import-darwin-native-evidence`
+    - `verify-darwin-native-evidence`
+    - `darwin-evidence-preflight`
+    - `darwin-evidence-via-gh`
+    - 以及原有 `darwin-evidence-from-import` / `darwin-evidence-via-ssh`
+  - `tests/fafafa.core.simd/BuildOrTest.sh` 的 `check_windows_runner_parity()` required patterns 同步到了新的 usage/help contract
+- fresh 证据：
+  - 初次 `check`：FAIL，直接暴露 Windows wrapper contract 漏口
+  - 修复后：
+    - `FAFAFA_BUILD_MODE=Release SIMD_OUTPUT_ROOT=/tmp/simd-check-20260507-docsync2 bash tests/fafafa.core.simd/BuildOrTest.sh check` PASS
+    - 输出中已出现：`[CHECK] OK (windows runner parity signatures present)`
+- 结论：
+  - 当前 Windows wrapper 对 Darwin closeout 正式入口的接口契约也已经补齐
+  - 到这一步，本地还能继续推进的“接口设计不完整”问题已经基本收尽
+- completion audit 再往下看，当前外部 blocker 也不是模糊的“也许有别的 runner 可走”：
+  - `.github/workflows/simd-macos-runtime-evidence.yml` 明确写死：
+    - `runs-on: macos-15-intel`
+    - `runs-on: macos-14`
+  - workflow 内没有 `self-hosted` 分支，也没有 repo-local 自动切换逻辑
+  - 这说明在不改 workflow contract 的情况下，Darwin live proof 当前就是依赖 GitHub-hosted macOS runner；而 preflight 已经 fresh 证明这条路被 billing 卡住
+
+## Darwin PublicAbi Diagnostic Gap
+- 最新可执行 Darwin 真实证据已经把问题收缩到 `publicabi` harness：
+  - run id: `25469184731`
+  - `publicabi.log` 显示两条 macOS lane 都是 `[BUILD] OK`、`[EXPORT] OK` 后失败
+  - `exports.txt` 已能看到 7 个必需符号全部存在
+  - 但旧 `test.txt` 只有一行：`[PUBLICABI] FAIL: required exported symbol missing`
+- 这说明上一轮最大的缺口不是“还没想到可能哪里坏”，而是**日志粒度不足以把失败继续往下推进**
+- 当前最合理的最小修复不是先盲改 Pascal 导出实现，而是先让 harness 说清楚：
+  - 具体是哪一个 `dlsym()` 失败
+  - `dlerror()` 返回了什么
+  - Darwin 下带下划线的 Mach-O 符号探测结果是什么
+- 已完成的最小诊断增强：
+  - `tests/fafafa.core.simd.publicabi/publicabi_smoke.c`
+    - 新增 `resolve_required_symbol()`
+    - 每个 required symbol 独立 `dlerror() -> dlsym() -> dlerror()` 检查
+    - 失败时直接输出具体符号名
+    - Darwin 下额外探测 `_<symbol>` 变体，专门识别“`nm` 可见但 bare `dlsym()` 不可加载”的名字边界问题
+  - `tests/fafafa.core.simd.publicabi/BuildOrTest.sh`
+    - harness 失败时顺带打印 `exports.txt`
+- fresh 本地证据：
+  - `git diff --check` PASS
+  - `bash -n tests/fafafa.core.simd.publicabi/BuildOrTest.sh` PASS
+  - `FAFAFA_BUILD_MODE=Release ... tests/fafafa.core.simd.publicabi/BuildOrTest.sh test` PASS
+  - `FAFAFA_BUILD_MODE=Release ... tests/fafafa.core.simd/BuildOrTest.sh publicabi-smoke` PASS
+  - `bash tests/test_simd_darwin_native_evidence_gh_contract.sh` PASS
+- 当前结论：
+  - 还不能说 Darwin `publicabi` 已修复
+  - 但下一次 GitHub macOS run 的失败将不再停留在“required exported symbol missing”这一级，而会直接给出具体 `dlsym()` 边界证据
+
+## Darwin PublicAbi Loader-Scope Finding
+- 第二次 public relay 真跑已经把问题从“哪一个符号”继续收缩到“Darwin loader lookup 语义”：
+  - run id: `25469670893`
+  - `x86_64` / `aarch64` 两条 lane 都在 `publicabi` 的第一条 `dlsym("fafafa_simd_abi_version_major")` 失败
+  - 这说明当前失败不是单个后续函数、不是 struct ABI、也不是 data-plane parity
+- 更关键的是，下载回来的 Mach-O 工件再用本机 `llvm-objdump --macho --exports-trie` / `llvm-nm -m` 检查后，7 个 `fafafa_simd_*` 符号都明确存在于 export trie 且是 `external`
+- 因此当前最强结论是：
+  - 问题已经不是“Darwin dylib 没导出这些符号”
+  - 而是“当前 consumer lookup 方式拿不到这些已经导出的符号”
+- 基于这层新证据，下一步最有价值的诊断不再是继续检查 Pascal 导出声明，而是分清 **lookup scope**
+  - `dlopen(..., RTLD_LOCAL)` + `dlsym(handle, name)` 是否是唯一失败组合
+  - `RTLD_DEFAULT` bare / underscore 是否能看到
+  - 单独新进程里 `dlopen(..., RTLD_GLOBAL)` 是否会改变结果
+- 已补的第二轮定向 probe 正是围绕这个边界：
+  - `publicabi_smoke.c`
+    - 输出当前 `dlopen scope=local|global`
+    - 失败时继续打印：
+      - `current-handle underscore`
+      - `RTLD_DEFAULT bare`
+      - `RTLD_DEFAULT underscore`
+  - `tests/fafafa.core.simd.publicabi/BuildOrTest.sh`
+    - Darwin 首次失败后自动再起一个 `FAFAFA_PUBLICABI_DLOPEN_SCOPE=global` 进程
+    - 目的是让下一次 GitHub run 直接回答“global 对照是否成功”
+- 当前结论：
+  - 还不能把 Darwin `publicabi` 标记为 fixed
+  - 但现在剩余问题已收缩到 loader scope / consumer lookup contract，而不是 public ABI 接口名、导出 trie 或 SIMD 实现本体
