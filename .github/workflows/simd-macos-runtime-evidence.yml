@@ -1,0 +1,103 @@
+name: SIMD macOS Runtime Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      x64_runs_on_json:
+        description: JSON array for macOS x86_64 runner labels
+        required: false
+        default: '["macos-15-intel"]'
+      aarch64_runs_on_json:
+        description: JSON array for macOS arm64 runner labels
+        required: false
+        default: '["macos-14"]'
+  push:
+    branches:
+      - codex/simd-mainline-integration-20260503-frontier
+      - simd-darwin-relay-*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simd-macos-runtime-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FAFAFA_BUILD_MODE: Release
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+
+jobs:
+  macos-x64-runtime-evidence:
+    name: macOS x86_64 Runtime Evidence
+    runs-on: ${{ fromJSON(github.event.inputs.x64_runs_on_json || '["macos-15-intel"]') }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FreePascal
+        run: |
+          brew install fpc
+
+      - name: Show toolchain
+        run: |
+          uname -a
+          sw_vers
+          fpc -iV
+          fpc -iTP
+          fpc -iTO
+          cc --version
+
+      - name: Run native Darwin evidence
+        run: |
+          export SIMD_OUTPUT_ROOT="${RUNNER_TEMP}/simd-darwin"
+          bash tests/fafafa.core.simd/BuildOrTest.sh evidence-darwin-native
+
+      - name: Upload macOS x86_64 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simd-macos-x64-runtime-evidence
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/simd-darwin
+
+  macos-arm64-runtime-evidence:
+    name: macOS ARM64 Runtime Evidence
+    runs-on: ${{ fromJSON(github.event.inputs.aarch64_runs_on_json || '["macos-14"]') }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FreePascal
+        run: |
+          brew install fpc
+
+      - name: Show toolchain
+        run: |
+          uname -a
+          sw_vers
+          fpc -iV
+          fpc -iTP
+          fpc -iTO
+          cc --version
+
+      - name: Run native Darwin evidence
+        run: |
+          export SIMD_OUTPUT_ROOT="${RUNNER_TEMP}/simd-darwin"
+          bash tests/fafafa.core.simd/BuildOrTest.sh evidence-darwin-native
+
+      - name: Upload macOS ARM64 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simd-macos-arm64-runtime-evidence
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/simd-darwin
